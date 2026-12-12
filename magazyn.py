@@ -1,3 +1,4 @@
+from datetime import datetime
 import random
 import pandas as pd
 
@@ -11,6 +12,8 @@ PRZYKLADOWE_TOWARY = [
     "Wkład pochłaniający wilgoć",
 ]
 
+KOLUMNY_HISTORII = ["czas", "dokument", "typ", "towar", "ilosc", "stan_po"]
+
 
 def generuj_towary(seed: int = 42) -> pd.DataFrame:
     """Generuje powtarzalny stan początkowy magazynu jako DataFrame."""
@@ -23,6 +26,40 @@ def generuj_towary(seed: int = 42) -> pd.DataFrame:
     df["nazwa"] = df["nazwa"].astype(str)
     df["liczba"] = df["liczba"].astype(int)
     return df
+
+
+def utworz_historie() -> pd.DataFrame:
+    """Tworzy pustą tabelę historii dokumentów magazynowych PZ / WZ w pamięci."""
+    return pd.DataFrame(columns=KOLUMNY_HISTORII)
+
+
+def dopisz_wpis_historii(
+    historia_df: pd.DataFrame,
+    dokument_nr: int,
+    typ: str,
+    towar: str,
+    ilosc: int,
+    stan_po: int,
+) -> pd.DataFrame:
+    """Zwraca nowy DataFrame historii z dopisanym wpisem PZ lub WZ."""
+    prefiks = "PZ" if typ == "Przyjęcie" else "WZ"
+    teraz = datetime.now().strftime("%H:%M:%S")
+    nowy_wpis = pd.DataFrame(
+        [
+            {
+                "czas": teraz,
+                "dokument": f"{prefiks}/{dokument_nr:03d}",
+                "typ": typ,
+                "towar": towar,
+                "ilosc": int(ilosc),
+                "stan_po": int(stan_po),
+            }
+        ],
+        columns=KOLUMNY_HISTORII,
+    )
+    if historia_df.empty:
+        return nowy_wpis.reset_index(drop=True)
+    return pd.concat([historia_df, nowy_wpis], ignore_index=True)
 
 
 def przyjecie(df: pd.DataFrame, nazwa: str, n: int) -> pd.DataFrame:
@@ -72,8 +109,57 @@ def wydanie(df: pd.DataFrame, nazwa: str, n: int) -> pd.DataFrame:
     return nowy_df
 
 
+def pobierz_stan_towaru(df: pd.DataFrame, nazwa: str) -> int:
+    """Zwraca aktualny stan podanego towaru."""
+    nazwa_czyszczona = nazwa.strip()
+    maska = df["nazwa"] == nazwa_czyszczona
+    if not maska.any():
+        raise ValueError(f"Towar '{nazwa_czyszczona}' nie istnieje w magazynie.")
+    return int(df.loc[maska, "liczba"].iloc[0])
+
+
+def filtruj_towary(
+    df: pd.DataFrame,
+    fraza: str = "",
+    tylko_niski_stan: bool = False,
+    prog: int = 5,
+) -> pd.DataFrame:
+    """Filtruje towary po fragmencie nazwy oraz opcjonalnym progu niskiego stanu."""
+    wynik = df.copy()
+    fraza_czyszczona = fraza.strip().lower()
+
+    if fraza_czyszczona:
+        maska_nazwy = wynik["nazwa"].str.lower().str.contains(fraza_czyszczona, regex=False)
+        wynik = wynik.loc[maska_nazwy].copy()
+
+    if tylko_niski_stan:
+        wynik = wynik.loc[wynik["liczba"] <= int(prog)].copy()
+
+    return wynik
+
+
 def towary_ponizej_progu(df: pd.DataFrame, prog: int = 5) -> pd.DataFrame:
     """Zwraca kopię wierszy, których stan jest mniejszy lub równy podanemu progowi."""
     if prog < 0:
         raise ValueError("Próg alarmowy nie może być ujemny.")
-    return df.loc[df["liczba"] <= int(prog)].copy
+    return df.loc[df["liczba"] <= int(prog)].copy()
+
+
+def oblicz_statystyki(df: pd.DataFrame, historia_df: pd.DataFrame, prog: int = 5) -> dict:
+    """Zwraca podstawowe statystyki stanów magazynowych i liczby dokumentów PZ/WZ."""
+    liczba_pozycji = int(len(df))
+    laczna_liczba_sztuk = int(df["liczba"].sum()) if not df.empty else 0
+    pozycje_zerowe = int((df["liczba"] == 0).sum()) if not df.empty else 0
+    pozycje_niskie = int((df["liczba"] <= int(prog)).sum()) if not df.empty else 0
+
+    liczba_pz = int((historia_df["typ"] == "Przyjęcie").sum()) if not historia_df.empty else 0
+    liczba_wz = int((historia_df["typ"] == "Wydanie").sum()) if not historia_df.empty else 0
+
+    return {
+        "liczba_pozycji": liczba_pozycji,
+        "laczna_liczba_sztuk": laczna_liczba_sztuk,
+        "pozycje_zerowe": pozycje_zerowe,
+        "pozycje_niskie": pozycje_niskie,
+        "liczba_pz": liczba_pz,
+        "liczba_wz": liczba_wz,
+    }
